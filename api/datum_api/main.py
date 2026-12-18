@@ -3,9 +3,11 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from datum_api.config import settings
 from datum_api.db import init_db
@@ -60,3 +62,8 @@ app.include_router(exports_router)
 @app.get("/api/health")
 async def health() -> dict[str, str]:
     return {"status": "ok", "service": "datum-api", "version": "0.1.0"}
+
+
+_WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
+if _WEB_DIST.exists():
+    app.mount("/", StaticFiles(directory=str(_WEB_DIST), html=True), name="web")
