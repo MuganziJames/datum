@@ -154,8 +154,14 @@ export interface ProjectSummary {
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? "";
 
+function resolveApiUrl(path: string): string {
+  if (API_BASE) return `${API_BASE}${path}`;
+  const clean = path.replace(/^\//, "");
+  return new URL(clean, window.location.origin + window.location.pathname).toString();
+}
+
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${url}`, init);
+  const res = await fetch(resolveApiUrl(url), init);
   if (!res.ok) {
     const errText = await res.text();
     throw new Error(errText || `HTTP ${res.status}`);
@@ -242,7 +248,7 @@ export const datumApi = {
         body: JSON.stringify({ yaml_text }),
       }
     ),
-  documentFileUrl: (documentId: string) => `${API_BASE}/api/documents/${documentId}/file`,
+  documentFileUrl: (documentId: string) => resolveApiUrl(`/api/documents/${documentId}/file`),
   exportUrl: (revisionId: string, fmt: "pdf" | "csv" | "json" | "sarif") =>
-    `${API_BASE}/api/revisions/${revisionId}/export/${fmt}`,
+    resolveApiUrl(`/api/revisions/${revisionId}/export/${fmt}`),
 };
