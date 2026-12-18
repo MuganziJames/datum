@@ -1,0 +1,31 @@
+# Sample Municipal / Studio Custom Rule Pack for Datum
+rules:
+  - id: STUDIO-MIN-BEAM-WIDTH
+    member_types: [beam]
+    field: width_mm
+    op: gte
+    value: 200
+    unit: mm
+    severity: warning
+    clause: "Studio Detailing Standard §2.1"
+    message: "Beam width must be at least 200 mm for vibrator access"
+
+  - id: STUDIO-MIN-CONCRETE-GRADE
+    member_types: [beam, column, slab]
+    field: fck_mpa
+    op: gte
+    value: 25
+    unit: MPa
+    severity: critical
+    clause: "Municipal Structural Code §4.3"
+    message: "Minimum structural concrete cylinder strength is C25/30 (fck >= 25 MPa)"
+
+  - id: STUDIO-MAX-LINK-SPACING
+    member_types: [beam]
+    field: link_spacing_mm
+    op: lte
+    value: 250
+    unit: mm
+    severity: warning
+    clause: "Studio Seismic Detailing §5.2"
+    message: "Beam shear link spacing must not exceed 250 mm"
