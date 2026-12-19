@@ -75,6 +75,7 @@ async def create_project(
         "name": proj.name,
         "design_code": proj.design_code,
         "share_token": proj.share_token,
+        "custom_rules_yaml": proj.custom_rules_yaml,
         "revisions": [],
     }
 

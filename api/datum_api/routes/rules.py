@@ -5,7 +5,8 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from datum_api.db import ProjectRow, RevisionRow, get_db
-from datum_engine.rules import run_custom_yaml_rules, run_full_audit, validate_custom_rules_yaml
+from datum_api.services import reaudit_existing_revision
+from datum_engine.rules import run_custom_yaml_rules, validate_custom_rules_yaml
 from datum_engine.schemas import BuildingGraph, DesignCode
 
 router = APIRouter(prefix="/api", tags=["rules"])
@@ -114,13 +115,6 @@ async def switch_revision_code_profile(
     graph = BuildingGraph.model_validate_json(rev.graph_json)
     graph.design_code = payload.design_code
 
-    report = run_full_audit(
-        graph,
-        project_name=proj.name if proj else "Project",
-        share_token=proj.share_token if proj else None,
-        custom_rules_yaml=proj.custom_rules_yaml if proj else None,
-    )
-    rev.graph_json = graph.model_dump_json()
-    rev.report_json = report.model_dump_json()
+    report = await reaudit_existing_revision(db, rev, proj, graph)
     await db.commit()
     return report.model_dump(mode="json")

@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from datum_api.db.models import AuditJobRow, DocumentRow, ProjectRow, RevisionRow
@@ -14,8 +15,8 @@ from datum_api.services.storage import save_upload_bytes
 from datum_engine.checks import diff_revisions
 from datum_engine.graph import build_building_graph
 from datum_engine.parsers import parse_document
-from datum_engine.rules import run_full_audit
-from datum_engine.schemas import AuditReport, DesignCode, DocumentRole
+from datum_engine.rules import run_full_audit, summarize_issues
+from datum_engine.schemas import AuditReport, BuildingGraph, DesignCode, DocumentRole, ReviewStatus
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -81,17 +82,9 @@ async def execute_revision_audit(revision_id: str, job_id: str | None = None) ->
             )
 
             # If an earlier audited revision exists for this project, attach RevisionDiffSummary
-            prev_stmt = (
-                select(RevisionRow)
-                .where(RevisionRow.project_id == project.id, RevisionRow.id != rev.id)
-                .order_by(RevisionRow.created_at.desc())
-            )
-            prev_revs = (await session.execute(prev_stmt)).scalars().all()
-            for prev in prev_revs:
-                if prev.report_json:
-                    prev_report = AuditReport.model_validate_json(prev.report_json)
-                    report.revision_diff = diff_revisions(prev_report, report)
-                    break
+            prev_report = await _find_previous_audited_report(session, project.id, rev.id)
+            if prev_report is not None:
+                report.revision_diff = diff_revisions(prev_report, report)
 
             rev.graph_json = graph.model_dump_json()
             rev.report_json = report.model_dump_json()
@@ -107,6 +100,65 @@ async def execute_revision_audit(revision_id: str, job_id: str | None = None) ->
                 job.message = str(exc)[:280]
                 await session.commit()
             raise
+
+
+async def _find_previous_audited_report(
+    session: AsyncSession,
+    project_id: str,
+    current_revision_id: str,
+) -> AuditReport | None:
+    stmt = (
+        select(RevisionRow)
+        .where(RevisionRow.project_id == project_id)
+        .order_by(RevisionRow.created_at.asc(), RevisionRow.id.asc())
+    )
+    revs = list((await session.execute(stmt)).scalars().all())
+    prev_audited: RevisionRow | None = None
+    for row in revs:
+        if row.id == current_revision_id:
+            break
+        if row.report_json:
+            prev_audited = row
+    if prev_audited and prev_audited.report_json:
+        return AuditReport.model_validate_json(prev_audited.report_json)
+    return None
+
+
+async def reaudit_existing_revision(
+    session: AsyncSession,
+    rev: RevisionRow,
+    proj: ProjectRow | None,
+    graph: BuildingGraph,
+) -> AuditReport:
+    """Re-evaluate rules/diff on an updated BuildingGraph while preserving triage decisions and revision diff."""
+    preserved = {}
+    if rev.report_json:
+        prior = AuditReport.model_validate_json(rev.report_json)
+        for iss in prior.issues:
+            if iss.decision.status != ReviewStatus.OPEN or iss.decision.rationale or iss.decision.reviewer_name:
+                preserved[iss.fingerprint] = iss.decision
+
+    report = run_full_audit(
+        graph,
+        project_name=proj.name if proj else "Project",
+        share_token=proj.share_token if proj else None,
+        custom_rules_yaml=proj.custom_rules_yaml if proj else None,
+    )
+
+    if preserved:
+        for iss in report.issues:
+            if iss.fingerprint in preserved:
+                iss.decision = preserved[iss.fingerprint]
+        report.counts = summarize_issues(graph, report.issues)
+
+    if proj:
+        prev_report = await _find_previous_audited_report(session, proj.id, rev.id)
+        if prev_report is not None:
+            report.revision_diff = diff_revisions(prev_report, report)
+
+    rev.graph_json = graph.model_dump_json()
+    rev.report_json = report.model_dump_json()
+    return report
 
 
 async def seed_demo_project(include_rev_b: bool = True) -> dict[str, object]:

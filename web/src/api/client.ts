@@ -1,189 +1,141 @@
-export type DesignCode = "ec2" | "bs8110" | "aci318" | "custom";
-export type DocumentRole =
-  | "ga_drawing"
-  | "detail_sheet"
-  | "calc_pack"
-  | "schedule_bbs"
-  | "boq"
-  | "bim_ifc"
-  | "general_notes";
-export type IssueSeverity = "critical" | "warning" | "info";
-export type ReviewStatus = "open" | "fixed" | "false_positive" | "waived";
+import { localEngine } from "./localEngine";
+import type {
+  ApiConnectionMode,
+  AuditIssue,
+  AuditReport,
+  BuildingGraph,
+  DesignCode,
+  DocumentRole,
+  DocumentSpansResponse,
+  ProjectSummary,
+  ReviewStatus,
+} from "./types";
 
-export interface BoundingBox {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
+export * from "./types";
+
+const API_BASE = (import.meta.env.VITE_API_BASE ?? "").replace(/\/$/, "");
+
+let connectionMode: ApiConnectionMode = "live";
+const modeListeners = new Set<(mode: ApiConnectionMode) => void>();
+
+export function getConnectionMode(): ApiConnectionMode {
+  return connectionMode;
 }
 
-export interface SourcePointer {
-  document_id: string;
-  filename: string;
-  doc_role: DocumentRole;
-  page: number;
-  bbox: BoundingBox | null;
-  sheet_ref: string | null;
-  raw_snippet: string;
-  extraction_mode: string;
-  confidence: number;
+export function subscribeConnectionMode(listener: (mode: ApiConnectionMode) => void): () => void {
+  modeListeners.add(listener);
+  return () => modeListeners.delete(listener);
 }
 
-export interface EvidenceItem {
-  label: string;
-  field_name: string;
-  value: number | string;
-  unit: string;
-  source: SourcePointer;
+function setConnectionMode(next: ApiConnectionMode) {
+  if (connectionMode !== next) {
+    connectionMode = next;
+    modeListeners.forEach((fn) => fn(next));
+  }
 }
-
-export interface CalculationTrace {
-  rule_id: string;
-  code: DesignCode;
-  clause: string;
-  formula: string;
-  inputs: Record<string, number | string>;
-  actual_value: number | string;
-  threshold_value: number | string;
-  unit: string;
-  passed: boolean;
-}
-
-export interface ReviewDecision {
-  status: ReviewStatus;
-  reviewer_name: string | null;
-  rationale: string | null;
-  updated_at: string;
-}
-
-export interface AuditIssue {
-  issue_id: string;
-  fingerprint: string;
-  member_id: string | null;
-  storey: string | null;
-  category: string;
-  severity: IssueSeverity;
-  rule_id: string;
-  title: string;
-  explanation: string;
-  evidence: EvidenceItem[];
-  calculation_trace: CalculationTrace | null;
-  decision: ReviewDecision;
-}
-
-export interface AuditReport {
-  project_id: string;
-  project_name: string;
-  revision_id: string;
-  revision_label: string;
-  design_code: DesignCode;
-  share_token: string | null;
-  counts: {
-    total_members: number;
-    total_documents: number;
-    critical: number;
-    warning: number;
-    info: number;
-    open_count: number;
-    resolved_or_waived: number;
-  };
-  issues: AuditIssue[];
-  revision_diff: {
-    base_revision_id: string;
-    target_revision_id: string;
-    resolved_fingerprints: string[];
-    new_regression_fingerprints: string[];
-    persistent_fingerprints: string[];
-  } | null;
-  generated_at: string;
-}
-
-export interface CanonicalMember {
-  member_id: string;
-  aliases: string[];
-  member_type: string;
-  storey: string | null;
-  grid_ref: string | null;
-  assertions: Array<{
-    assertion_id: string;
-    raw_member_label: string;
-    geometry: Record<string, number | null>;
-    reinforcement: Record<string, unknown>;
-    material: Record<string, unknown>;
-    source: SourcePointer;
-  }>;
-  manual_overrides: Record<string, unknown>;
-}
-
-export interface BuildingGraph {
-  project_id: string;
-  revision_id: string;
-  revision_label: string;
-  design_code: DesignCode;
-  storeys_ordered: string[];
-  documents: Array<{
-    document_id: string;
-    filename: string;
-    file_ext: string;
-    doc_role: DocumentRole;
-    page_count: number;
-  }>;
-  members: Record<string, CanonicalMember>;
-}
-
-export interface ProjectSummary {
-  id: string;
-  name: string;
-  design_code: DesignCode;
-  share_token: string;
-  custom_rules_yaml: string;
-  revisions: Array<{
-    id: string;
-    label: string;
-    design_code: DesignCode;
-    has_report: boolean;
-    documents: Array<{
-      id: string;
-      filename: string;
-      file_ext: string;
-      doc_role: DocumentRole;
-      page_count: number;
-    }>;
-  }>;
-}
-
-const API_BASE = import.meta.env.VITE_API_BASE ?? "";
 
 function resolveApiUrl(path: string): string {
-  if (API_BASE) return `${API_BASE}${path}`;
-  const clean = path.replace(/^\//, "");
-  return new URL(clean, window.location.origin + window.location.pathname).toString();
+  const normalized = path.startsWith("/") ? path : `/${path}`;
+  if (API_BASE) return `${API_BASE}${normalized}`;
+  // Keep relative URL so reverse proxies and subpath deployments work without forcing an absolute origin
+  return `.${normalized}`;
 }
 
-async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(resolveApiUrl(url), init);
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(errText || `HTTP ${res.status}`);
+function isNetworkOrSandboxError(err: unknown): boolean {
+  if (err instanceof TypeError) return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /sandbox|blocked|network|failed to fetch|load failed|cors|aborted|unreachable/i.test(msg);
+}
+
+async function apiFetch<T>(
+  url: string,
+  init: RequestInit | undefined,
+  fallback: () => T | Promise<T>,
+  preferLocal = false
+): Promise<T> {
+  if (preferLocal) {
+    setConnectionMode("local");
+    return fallback();
   }
-  return res.json() as Promise<T>;
+  try {
+    const res = await fetch(resolveApiUrl(url), init);
+    if (!res.ok) {
+      if (res.status === 403 || (res.status >= 502 && res.status <= 504)) {
+        setConnectionMode("local");
+        return fallback();
+      }
+      const errText = await res.text();
+      let detail = errText;
+      try {
+        const parsed = JSON.parse(errText);
+        if (parsed?.detail) detail = String(parsed.detail);
+      } catch {
+        // Use raw text
+      }
+      throw new Error(detail || `HTTP ${res.status}`);
+    }
+    setConnectionMode("live");
+    return (await res.json()) as T;
+  } catch (err) {
+    if (isNetworkOrSandboxError(err)) {
+      setConnectionMode("local");
+      return fallback();
+    }
+    throw err;
+  }
+}
+
+function triggerBlobDownload(content: BlobPart, mime: string, filename: string) {
+  const blob = new Blob([content], { type: mime });
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objectUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
 }
 
 export const datumApi = {
-  listProjects: () => apiFetch<ProjectSummary[]>("/api/projects"),
-  getProject: (id: string) => apiFetch<ProjectSummary>(`/api/projects/${id}`),
-  getSharedProject: (token: string) => apiFetch<ProjectSummary>(`/api/share/${token}`),
+  listProjects: () =>
+    apiFetch<ProjectSummary[]>("/api/projects", undefined, () => localEngine.listProjects()),
+
+  getProject: (id: string) =>
+    apiFetch<ProjectSummary>(
+      `/api/projects/${id}`,
+      undefined,
+      () => localEngine.getProject(id),
+      localEngine.isLocalId(id)
+    ),
+
+  getSharedProject: (token: string) =>
+    apiFetch<ProjectSummary>(
+      `/api/share/${token}`,
+      undefined,
+      () => localEngine.getSharedProject(token),
+      localEngine.isLocalId(token)
+    ),
+
   createProject: (name: string, design_code: DesignCode) =>
-    apiFetch<ProjectSummary>("/api/projects", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, design_code }),
-    }),
+    apiFetch<ProjectSummary>(
+      "/api/projects",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, design_code }),
+      },
+      () => localEngine.createProject(name, design_code),
+      connectionMode === "local"
+    ),
+
   createDemoProject: () =>
     apiFetch<{ project_id: string; latest_revision_id: string; share_token: string }>(
       "/api/projects/demo",
-      { method: "POST" }
+      { method: "POST" },
+      () => localEngine.createDemoProject()
     ),
+
   uploadRevision: (
     projectId: string,
     label: string,
@@ -199,15 +151,28 @@ export const datumApi = {
     files.forEach((f) => fd.append("files", f));
     return apiFetch<{ revision_id: string; job_id: string }>(
       `/api/projects/${projectId}/revisions`,
-      { method: "POST", body: fd }
+      { method: "POST", body: fd },
+      () => localEngine.uploadRevision(projectId, label, designCode, files, roles),
+      localEngine.isLocalId(projectId)
     );
   },
+
   getJob: (jobId: string) =>
-    apiFetch<{ status: string; progress: number; message: string }>(`/api/audits/${jobId}`),
+    apiFetch<{ status: string; progress: number; message: string }>(
+      `/api/audits/${jobId}`,
+      undefined,
+      () => localEngine.getJob(jobId),
+      localEngine.isLocalId(jobId)
+    ),
+
   getReport: (revisionId: string) =>
     apiFetch<{ report: AuditReport; graph: BuildingGraph }>(
-      `/api/revisions/${revisionId}/report`
+      `/api/revisions/${revisionId}/report`,
+      undefined,
+      () => localEngine.getReport(revisionId),
+      localEngine.isLocalId(revisionId)
     ),
+
   updateDecision: (
     revisionId: string,
     issueId: string,
@@ -215,15 +180,21 @@ export const datumApi = {
     rationale: string,
     reviewerName: string
   ) =>
-    apiFetch<AuditReport>(`/api/revisions/${revisionId}/issues/${issueId}/decision`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        status,
-        rationale: rationale || null,
-        reviewer_name: reviewerName || null,
-      }),
-    }),
+    apiFetch<AuditReport>(
+      `/api/revisions/${revisionId}/issues/${issueId}/decision`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status,
+          rationale: rationale || null,
+          reviewer_name: reviewerName || null,
+        }),
+      },
+      () => localEngine.updateDecision(revisionId, issueId, status, rationale, reviewerName),
+      localEngine.isLocalId(revisionId)
+    ),
+
   mergeMembers: (revisionId: string, source_member_id: string, target_member_id: string) =>
     apiFetch<{ report: AuditReport; graph: BuildingGraph }>(
       `/api/revisions/${revisionId}/members/merge`,
@@ -231,14 +202,35 @@ export const datumApi = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ source_member_id, target_member_id }),
-      }
+      },
+      () => localEngine.mergeMembers(revisionId, source_member_id, target_member_id),
+      localEngine.isLocalId(revisionId)
     ),
+
+  overrideMember: (revisionId: string, memberId: string, overrides: Record<string, unknown>) =>
+    apiFetch<{ report: AuditReport; graph: BuildingGraph }>(
+      `/api/revisions/${revisionId}/members/${memberId}/override`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ overrides }),
+      },
+      () => localEngine.overrideMember(revisionId, memberId, overrides),
+      localEngine.isLocalId(revisionId)
+    ),
+
   switchProfile: (revisionId: string, design_code: DesignCode, custom_rules_yaml?: string) =>
-    apiFetch<AuditReport>(`/api/revisions/${revisionId}/profile`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ design_code, custom_rules_yaml }),
-    }),
+    apiFetch<AuditReport>(
+      `/api/revisions/${revisionId}/profile`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ design_code, custom_rules_yaml }),
+      },
+      () => localEngine.switchProfile(revisionId, design_code, custom_rules_yaml),
+      localEngine.isLocalId(revisionId)
+    ),
+
   testCustomRules: (revisionId: string, yaml_text: string) =>
     apiFetch<{ valid: boolean; matches: number; issues: AuditIssue[] }>(
       `/api/revisions/${revisionId}/rules/test`,
@@ -246,8 +238,57 @@ export const datumApi = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ yaml_text }),
-      }
+      },
+      () => localEngine.testCustomRules(revisionId, yaml_text),
+      localEngine.isLocalId(revisionId)
     ),
+
+  getDocumentSpans: (documentId: string) =>
+    apiFetch<DocumentSpansResponse | null>(
+      `/api/documents/${documentId}/spans`,
+      undefined,
+      () => localEngine.getDocumentSpans(documentId),
+      localEngine.isLocalId(documentId)
+    ),
+
+  getDocumentPdfBytes: async (documentId: string): Promise<Uint8Array | null> => {
+    if (localEngine.isLocalId(documentId) || connectionMode === "local") {
+      return localEngine.getDocumentPdfBytes(documentId);
+    }
+    try {
+      const res = await fetch(resolveApiUrl(`/api/documents/${documentId}/file`));
+      if (!res.ok) return null;
+      return new Uint8Array(await res.arrayBuffer());
+    } catch (err) {
+      if (isNetworkOrSandboxError(err)) {
+        setConnectionMode("local");
+        return localEngine.getDocumentPdfBytes(documentId);
+      }
+      return null;
+    }
+  },
+
+  downloadExport: async (revisionId: string, fmt: "pdf" | "csv" | "json" | "sarif") => {
+    if (!localEngine.isLocalId(revisionId) && connectionMode === "live") {
+      try {
+        const res = await fetch(resolveApiUrl(`/api/revisions/${revisionId}/export/${fmt}`));
+        if (res.ok) {
+          const blob = await res.blob();
+          const disp = res.headers.get("Content-Disposition") ?? "";
+          const match = disp.match(/filename="([^"]+)"/);
+          const filename = match?.[1] ?? `datum-audit.${fmt}`;
+          triggerBlobDownload(blob, blob.type || "application/octet-stream", filename);
+          return;
+        }
+      } catch (err) {
+        if (!isNetworkOrSandboxError(err)) throw err;
+        setConnectionMode("local");
+      }
+    }
+    const payload = localEngine.generateExport(revisionId, fmt);
+    triggerBlobDownload(payload.content, payload.mime, payload.filename);
+  },
+
   documentFileUrl: (documentId: string) => resolveApiUrl(`/api/documents/${documentId}/file`),
   exportUrl: (revisionId: string, fmt: "pdf" | "csv" | "json" | "sarif") =>
     resolveApiUrl(`/api/revisions/${revisionId}/export/${fmt}`),

@@ -8,9 +8,8 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from datum_api.db import AuditJobRow, ProjectRow, RevisionRow, get_db
-from datum_api.services import execute_revision_audit
+from datum_api.services import execute_revision_audit, reaudit_existing_revision
 from datum_engine.graph import merge_members
-from datum_engine.rules import run_full_audit
 from datum_engine.schemas import BuildingGraph, DesignCode
 
 router = APIRouter(prefix="/api", tags=["audits"])
@@ -103,14 +102,7 @@ async def merge_revision_members(
     overrides[payload.source_member_id] = payload.target_member_id
     rev.alias_overrides_json = json.dumps(overrides)
 
-    report = run_full_audit(
-        graph,
-        project_name=proj.name if proj else "Project",
-        share_token=proj.share_token if proj else None,
-        custom_rules_yaml=proj.custom_rules_yaml if proj else None,
-    )
-    rev.graph_json = graph.model_dump_json()
-    rev.report_json = report.model_dump_json()
+    await reaudit_existing_revision(db, rev, proj, graph)
     await db.commit()
     return {"report": json.loads(rev.report_json), "graph": json.loads(rev.graph_json)}
 
@@ -133,13 +125,6 @@ async def override_member_fields(
         raise HTTPException(status_code=404, detail=f"Member {member_id} not found")
 
     graph.members[member_id].manual_overrides.update(payload.overrides)
-    report = run_full_audit(
-        graph,
-        project_name=proj.name if proj else "Project",
-        share_token=proj.share_token if proj else None,
-        custom_rules_yaml=proj.custom_rules_yaml if proj else None,
-    )
-    rev.graph_json = graph.model_dump_json()
-    rev.report_json = report.model_dump_json()
+    await reaudit_existing_revision(db, rev, proj, graph)
     await db.commit()
     return {"report": json.loads(rev.report_json), "graph": json.loads(rev.graph_json)}

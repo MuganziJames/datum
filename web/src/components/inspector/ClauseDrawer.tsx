@@ -1,5 +1,12 @@
 import React, { useState } from "react";
-import { Calculator, CheckCircle2, FileText, ShieldAlert } from "lucide-react";
+import {
+  Calculator,
+  CheckCircle2,
+  Columns,
+  ExternalLink,
+  FileText,
+  ShieldAlert,
+} from "lucide-react";
 import type { AuditIssue, ReviewStatus } from "../../api/client";
 
 interface Props {
@@ -11,17 +18,20 @@ interface Props {
     reviewer: string
   ) => Promise<void>;
   onOpenSplitView: () => void;
+  onJumpToEvidence?: (documentId: string, page: number) => void;
 }
 
 export const ClauseDrawer: React.FC<Props> = ({
   issue,
   onUpdateDecision,
   onOpenSplitView,
+  onJumpToEvidence,
 }) => {
   const [status, setStatus] = useState<ReviewStatus>(issue?.decision.status ?? "open");
   const [rationale, setRationale] = useState(issue?.decision.rationale ?? "");
   const [reviewer, setReviewer] = useState(issue?.decision.reviewer_name ?? "");
   const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   React.useEffect(() => {
@@ -29,12 +39,16 @@ export const ClauseDrawer: React.FC<Props> = ({
     setRationale(issue?.decision.rationale ?? "");
     setReviewer(issue?.decision.reviewer_name ?? "");
     setError(null);
+    setSavedNotice(false);
   }, [issue?.issue_id]);
 
   if (!issue) {
     return (
-      <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 text-center text-xs text-slate-500">
-        Click any issue or drawing pin to inspect formula traces, code clauses, and evidence.
+      <div
+        className="datum-surface rounded-xl p-6 text-center text-xs"
+        style={{ color: "var(--ink-muted)" }}
+      >
+        Select any finding or sheet redline pin to inspect formulas, code clauses, and evidence.
       </div>
     );
   }
@@ -48,6 +62,8 @@ export const ClauseDrawer: React.FC<Props> = ({
     setSaving(true);
     try {
       await onUpdateDecision(issue.issue_id, status, rationale, reviewer);
+      setSavedNotice(true);
+      setTimeout(() => setSavedNotice(false), 2200);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save decision");
     } finally {
@@ -55,96 +71,231 @@ export const ClauseDrawer: React.FC<Props> = ({
     }
   };
 
+  const traceInputs = issue.calculation_trace
+    ? Object.entries(issue.calculation_trace.inputs)
+    : [];
+
   return (
-    <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+    <div className="datum-surface space-y-4 rounded-xl p-4">
+      {/* Header */}
       <div className="flex items-start justify-between gap-2">
-        <div>
-          <span className="font-mono text-[11px] uppercase tracking-wider text-sky-400">
-            {issue.rule_id}
-          </span>
-          <h3 className="mt-0.5 text-sm font-semibold text-slate-100">{issue.title}</h3>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                issue.severity === "critical"
+                  ? "datum-sev-critical"
+                  : issue.severity === "warning"
+                    ? "datum-sev-warning"
+                    : "datum-sev-info"
+              }`}
+            >
+              {issue.severity}
+            </span>
+            <span
+              className="font-mono text-[11px] font-semibold"
+              style={{ color: "var(--accent)" }}
+            >
+              {issue.rule_id}
+            </span>
+            {issue.member_id && (
+              <span
+                className="font-mono text-[11px]"
+                style={{ color: "var(--ink-muted)" }}
+              >
+                · {issue.member_id}
+                {issue.storey ? ` (${issue.storey})` : ""}
+              </span>
+            )}
+          </div>
+          <h3
+            className="mt-1.5 text-sm font-semibold leading-snug"
+            style={{ color: "var(--ink-primary)" }}
+          >
+            {issue.title}
+          </h3>
         </div>
+
         {issue.evidence.length >= 2 && (
           <button
+            type="button"
             onClick={onOpenSplitView}
-            className="shrink-0 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-500/20"
+            className="datum-btn-secondary inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px]"
           >
+            <Columns className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} />
             Split View
           </button>
         )}
       </div>
 
-      <p className="text-xs leading-relaxed text-slate-300">{issue.explanation}</p>
+      <p className="text-xs leading-relaxed" style={{ color: "var(--ink-secondary)" }}>
+        {issue.explanation}
+      </p>
 
+      {/* Formula & Clause Trace Card */}
       {issue.calculation_trace && (
-        <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
-          <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-            <Calculator className="h-3.5 w-3.5" />
-            <span>{issue.calculation_trace.clause}</span>
+        <div className="datum-inset space-y-2.5 rounded-lg p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div
+              className="flex items-center gap-1.5 text-xs font-semibold"
+              style={{ color: "var(--accent)" }}
+            >
+              <Calculator className="h-3.5 w-3.5" />
+              <span>{issue.calculation_trace.clause}</span>
+            </div>
+            <span
+              className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                issue.calculation_trace.passed ? "datum-sev-pass" : "datum-sev-critical"
+              }`}
+            >
+              {issue.calculation_trace.passed ? "PASS" : "FAIL"}
+            </span>
           </div>
-          <div className="rounded bg-slate-900 px-2.5 py-1.5 font-mono text-[11px] text-sky-300">
+
+          <div
+            className="overflow-x-auto rounded-md px-2.5 py-2 font-mono text-[11px]"
+            style={{
+              backgroundColor: "var(--bg-code)",
+              color: "#d8e4f5",
+            }}
+          >
             {issue.calculation_trace.formula}
           </div>
-          <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
-            <div className="rounded bg-slate-900/70 p-2">
-              <div className="text-[10px] uppercase text-slate-500">Actual</div>
-              <div className="font-mono font-semibold text-rose-400">
+
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div
+              className="rounded-md p-2"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                border: "1px solid var(--border-subtle)",
+              }}
+            >
+              <div
+                className="font-mono text-[10px] uppercase tracking-wider"
+                style={{ color: "var(--ink-muted)" }}
+              >
+                Actual
+              </div>
+              <div
+                className="mt-0.5 font-mono text-sm font-bold tabular-nums"
+                style={{ color: "var(--critical)" }}
+              >
                 {issue.calculation_trace.actual_value} {issue.calculation_trace.unit}
               </div>
             </div>
-            <div className="rounded bg-slate-900/70 p-2">
-              <div className="text-[10px] uppercase text-slate-500">Code Limit</div>
-              <div className="font-mono font-semibold text-emerald-400">
+            <div
+              className="rounded-md p-2"
+              style={{
+                backgroundColor: "var(--bg-surface)",
+                border: "1px solid var(--border-subtle)",
+              }}
+            >
+              <div
+                className="font-mono text-[10px] uppercase tracking-wider"
+                style={{ color: "var(--ink-muted)" }}
+              >
+                Code Limit
+              </div>
+              <div
+                className="mt-0.5 font-mono text-sm font-bold tabular-nums"
+                style={{ color: "var(--pass)" }}
+              >
                 {issue.calculation_trace.threshold_value} {issue.calculation_trace.unit}
               </div>
             </div>
           </div>
+
+          {traceInputs.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {traceInputs.map(([k, v]) => (
+                <span
+                  key={k}
+                  className="rounded px-2 py-0.5 font-mono text-[10px] tabular-nums"
+                  style={{
+                    backgroundColor: "var(--bg-surface)",
+                    border: "1px solid var(--border-subtle)",
+                    color: "var(--ink-secondary)",
+                  }}
+                >
+                  {k} = <strong style={{ color: "var(--ink-primary)" }}>{String(v)}</strong>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
+      {/* Source Evidence Cards */}
       <div className="space-y-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        <div
+          className="flex items-center gap-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider"
+          style={{ color: "var(--ink-muted)" }}
+        >
           <FileText className="h-3.5 w-3.5" />
           <span>Source Evidence ({issue.evidence.length})</span>
         </div>
         {issue.evidence.map((ev, idx) => (
-          <div
+          <button
             key={idx}
-            className="rounded-lg border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs"
+            type="button"
+            onClick={() => onJumpToEvidence?.(ev.source.document_id, ev.source.page)}
+            className="datum-inset group block w-full rounded-lg px-3 py-2 text-left text-xs transition hover:border-[var(--accent)]"
           >
-            <div className="flex items-center justify-between">
-              <span className="font-medium text-slate-200">{ev.label}</span>
-              <span className="font-mono font-semibold text-sky-300">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate font-medium" style={{ color: "var(--ink-primary)" }}>
+                {ev.label}
+              </span>
+              <span
+                className="shrink-0 font-mono font-semibold tabular-nums"
+                style={{ color: "var(--accent)" }}
+              >
                 {ev.value} {ev.unit}
               </span>
             </div>
-            <div className="mt-1 flex items-center justify-between font-mono text-[10px] text-slate-500">
-              <span>
+            <div
+              className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px]"
+              style={{ color: "var(--ink-muted)" }}
+            >
+              <span className="inline-flex items-center gap-1 truncate">
+                <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-60 group-hover:opacity-100" />
                 {ev.source.filename} · p.{ev.source.page}
                 {ev.source.sheet_ref ? ` · ${ev.source.sheet_ref}` : ""}
               </span>
               <span
-                className={
-                  ev.source.extraction_mode === "ocr" ? "text-amber-400" : "text-emerald-400"
-                }
+                className="shrink-0 font-semibold"
+                style={{
+                  color: ev.source.extraction_mode === "ocr" ? "var(--warning)" : "var(--pass)",
+                }}
               >
-                {ev.source.extraction_mode.toUpperCase()} ({Math.round(ev.source.confidence * 100)}%)
+                {ev.source.extraction_mode.toUpperCase()} {Math.round(ev.source.confidence * 100)}%
               </span>
             </div>
-          </div>
+          </button>
         ))}
       </div>
 
-      <div className="space-y-2 border-t border-slate-800 pt-3">
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-          <ShieldAlert className="h-3.5 w-3.5" />
-          <span>Engineer Triage Decision</span>
+      {/* Engineer Sign-Off / Triage Decision */}
+      <div
+        className="space-y-2.5 pt-3"
+        style={{ borderTop: "1px solid var(--border-subtle)" }}
+      >
+        <div
+          className="flex items-center justify-between font-mono text-[10px] font-semibold uppercase tracking-wider"
+          style={{ color: "var(--ink-muted)" }}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <ShieldAlert className="h-3.5 w-3.5" />
+            Engineer Triage Decision
+          </span>
+          {savedNotice && (
+            <span style={{ color: "var(--pass)" }}>Saved</span>
+          )}
         </div>
         <div className="grid grid-cols-2 gap-2">
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value as ReviewStatus)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+            className="datum-input rounded-lg px-2.5 py-1.5 text-xs"
           >
             <option value="open">Open</option>
             <option value="fixed">Fixed</option>
@@ -154,8 +305,8 @@ export const ClauseDrawer: React.FC<Props> = ({
           <input
             value={reviewer}
             onChange={(e) => setReviewer(e.target.value)}
-            placeholder="Engineer initials / name"
-            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+            placeholder="Engineer initials"
+            className="datum-input rounded-lg px-2.5 py-1.5 text-xs"
           />
         </div>
         <textarea
@@ -163,13 +314,18 @@ export const ClauseDrawer: React.FC<Props> = ({
           value={rationale}
           onChange={(e) => setRationale(e.target.value)}
           placeholder="Engineer rationale (required when waiving or marking false positive)"
-          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+          className="datum-input w-full rounded-lg px-2.5 py-1.5 text-xs"
         />
-        {error && <p className="text-xs text-rose-400">{error}</p>}
+        {error && (
+          <p className="text-xs font-medium" style={{ color: "var(--critical)" }}>
+            {error}
+          </p>
+        )}
         <button
+          type="button"
           onClick={handleSave}
           disabled={saving}
-          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+          className="datum-btn-primary inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs disabled:opacity-40"
         >
           <CheckCircle2 className="h-3.5 w-3.5" />
           {saving ? "Saving..." : "Save Review Decision"}

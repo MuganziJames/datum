@@ -1,31 +1,86 @@
 import React, { useState } from "react";
-import { GitMerge, Search } from "lucide-react";
-import type { BuildingGraph } from "../../api/client";
+import { Check, GitMerge, Pencil, Search, X } from "lucide-react";
+import type { AuditIssue, BuildingGraph, CanonicalMember } from "../../api/client";
 
 interface Props {
   graph: BuildingGraph;
+  issues: AuditIssue[];
   onMergeMembers: (sourceId: string, targetId: string) => Promise<void>;
-  onJumpToDocument: (docId: string) => void;
+  onOverrideMember: (memberId: string, overrides: Record<string, unknown>) => Promise<void>;
+  onJumpToDocument: (docId: string, page?: number) => void;
+}
+
+function summarizeMember(m: CanonicalMember) {
+  const ov = m.manual_overrides ?? {};
+  const firstGeom = m.assertions.find((a) => a.geometry.width_mm || a.geometry.thickness_mm)?.geometry;
+  const width = (ov.width_mm as number | undefined) ?? firstGeom?.width_mm ?? null;
+  const depth = (ov.depth_mm as number | undefined) ?? firstGeom?.depth_mm ?? null;
+  const thk = (ov.thickness_mm as number | undefined) ?? firstGeom?.thickness_mm ?? null;
+  const cover =
+    (ov.cover_mm as number | undefined) ??
+    m.assertions.find((a) => a.geometry.cover_mm != null)?.geometry.cover_mm ??
+    null;
+
+  const firstMat = m.assertions.find((a) => a.material.concrete_grade || a.material.fck_mpa)?.material;
+  const grade =
+    firstMat?.concrete_grade ??
+    (ov.fck_mpa ? `fck=${ov.fck_mpa}` : firstMat?.fck_mpa ? `fck=${firstMat.fck_mpa}` : "—");
+
+  const firstRebar = m.assertions.find(
+    (a) =>
+      (a.reinforcement.bottom_bars?.length ?? 0) > 0 ||
+      (a.reinforcement.vertical_bars?.length ?? 0) > 0
+  )?.reinforcement;
+  const rebarText = [
+    ...(firstRebar?.bottom_bars ?? []).map((b) => b.raw_text),
+    ...(firstRebar?.vertical_bars ?? []).map((b) => b.raw_text),
+  ].join("+");
+  const asProv =
+    firstRebar?.as_provided_bottom_mm2 ?? firstRebar?.as_provided_vertical_mm2 ?? null;
+
+  return {
+    width,
+    depth,
+    thk,
+    cover,
+    grade,
+    sectionText: width && depth ? `${width}×${depth}` : thk ? `t=${thk}` : "—",
+    rebarText: rebarText || "—",
+    asProv,
+  };
 }
 
 export const MemberTable: React.FC<Props> = ({
   graph,
+  issues,
   onMergeMembers,
+  onOverrideMember,
   onJumpToDocument,
 }) => {
   const [query, setQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState("all");
   const [mergeSrc, setMergeSrc] = useState("");
   const [mergeTgt, setMergeTgt] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const members = Object.values(graph.members).filter((m) => {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [ovWidth, setOvWidth] = useState("");
+  const [ovDepth, setOvDepth] = useState("");
+  const [ovCover, setOvCover] = useState("");
+
+  const allMembers = Object.values(graph.members);
+  const memberTypes = Array.from(new Set(allMembers.map((m) => m.member_type))).sort();
+
+  const members = allMembers.filter((m) => {
+    if (typeFilter !== "all" && m.member_type !== typeFilter) return false;
     const q = query.trim().toLowerCase();
     if (!q) return true;
     return (
       m.member_id.toLowerCase().includes(q) ||
       m.member_type.toLowerCase().includes(q) ||
       m.aliases.some((a) => a.toLowerCase().includes(q)) ||
-      (m.storey ?? "").toLowerCase().includes(q)
+      (m.storey ?? "").toLowerCase().includes(q) ||
+      (m.grid_ref ?? "").toLowerCase().includes(q)
     );
   });
 
@@ -41,24 +96,70 @@ export const MemberTable: React.FC<Props> = ({
     }
   };
 
+  const startEdit = (m: CanonicalMember) => {
+    const s = summarizeMember(m);
+    setEditingId(m.member_id);
+    setOvWidth(s.width != null ? String(s.width) : "");
+    setOvDepth(s.depth != null ? String(s.depth) : "");
+    setOvCover(s.cover != null ? String(s.cover) : "");
+  };
+
+  const saveEdit = async (memberId: string) => {
+    const overrides: Record<string, unknown> = {};
+    if (ovWidth.trim() && !Number.isNaN(Number(ovWidth))) overrides.width_mm = Number(ovWidth);
+    if (ovDepth.trim() && !Number.isNaN(Number(ovDepth))) overrides.depth_mm = Number(ovDepth);
+    if (ovCover.trim() && !Number.isNaN(Number(ovCover))) overrides.cover_mm = Number(ovCover);
+    setBusy(true);
+    try {
+      await onOverrideMember(memberId, overrides);
+      setEditingId(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-        <div className="relative min-w-[220px] flex-1">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter members (B12, C4, L2, beam...)"
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
-          />
+    <div className="space-y-3">
+      {/* Filter & Alias Merge Toolbar */}
+      <div className="datum-surface flex flex-wrap items-center justify-between gap-3 rounded-xl p-4">
+        <div className="flex min-w-[240px] flex-1 flex-wrap items-center gap-2">
+          <div className="relative min-w-[200px] flex-1">
+            <Search
+              className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5"
+              style={{ color: "var(--ink-muted)" }}
+            />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search ID, alias, storey, grid (B12, C4, L2)..."
+              className="datum-input w-full rounded-lg py-2 pl-8 pr-3 text-xs"
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-1">
+            {["all", ...memberTypes].map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTypeFilter(t)}
+                className="rounded-md px-2.5 py-1.5 font-mono text-[11px] capitalize transition"
+                style={{
+                  backgroundColor: typeFilter === t ? "var(--accent-soft)" : "var(--bg-inset)",
+                  color: typeFilter === t ? "var(--accent)" : "var(--ink-muted)",
+                  border: `1px solid ${typeFilter === t ? "var(--accent-border)" : "var(--border-subtle)"}`,
+                }}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             value={mergeSrc}
             onChange={(e) => setMergeSrc(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-200"
+            className="datum-input rounded-lg px-2.5 py-1.5 font-mono text-xs"
           >
             <option value="">Merge alias...</option>
             {Object.keys(graph.members).map((id) => (
@@ -67,11 +168,13 @@ export const MemberTable: React.FC<Props> = ({
               </option>
             ))}
           </select>
-          <span className="text-xs text-slate-500">→</span>
+          <span className="font-mono text-xs" style={{ color: "var(--ink-muted)" }}>
+            →
+          </span>
           <select
             value={mergeTgt}
             onChange={(e) => setMergeTgt(e.target.value)}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-200"
+            className="datum-input rounded-lg px-2.5 py-1.5 font-mono text-xs"
           >
             <option value="">Into canonical...</option>
             {Object.keys(graph.members).map((id) => (
@@ -81,9 +184,10 @@ export const MemberTable: React.FC<Props> = ({
             ))}
           </select>
           <button
+            type="button"
             onClick={handleMerge}
             disabled={!mergeSrc || !mergeTgt || mergeSrc === mergeTgt || busy}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-40"
+            className="datum-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs disabled:opacity-40"
           >
             <GitMerge className="h-3.5 w-3.5" />
             Merge
@@ -91,48 +195,183 @@ export const MemberTable: React.FC<Props> = ({
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900/60">
+      {/* Canonical Member Schedule Table */}
+      <div className="datum-surface overflow-x-auto rounded-xl">
         <table className="w-full text-left text-xs">
-          <thead className="border-b border-slate-800 bg-slate-950/80 text-[11px] uppercase tracking-wider text-slate-400">
-            <tr>
-              <th className="px-4 py-3">Canonical ID</th>
-              <th className="px-4 py-3">Type</th>
+          <thead
+            style={{
+              backgroundColor: "var(--bg-inset)",
+              borderBottom: "1px solid var(--border-subtle)",
+              color: "var(--ink-muted)",
+            }}
+          >
+            <tr className="font-mono text-[10px] uppercase tracking-wider">
+              <th className="px-4 py-3">Member</th>
               <th className="px-4 py-3">Storey / Grid</th>
-              <th className="px-4 py-3">Aliases</th>
-              <th className="px-4 py-3">Sources</th>
+              <th className="px-4 py-3">Section (mm)</th>
+              <th className="px-4 py-3">Main Steel</th>
+              <th className="px-4 py-3">Material / Cover</th>
+              <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3">Source Sheets</th>
+              <th className="px-4 py-3 text-right">Override</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-800/80">
-            {members.map((m) => (
-              <tr key={m.member_id} className="hover:bg-slate-800/40">
-                <td className="px-4 py-3 font-mono font-semibold text-sky-300">
-                  {m.member_id}
-                </td>
-                <td className="px-4 py-3 capitalize text-slate-300">{m.member_type}</td>
-                <td className="px-4 py-3 font-mono text-slate-400">
-                  {m.storey ?? "—"} {m.grid_ref ? `@ ${m.grid_ref}` : ""}
-                </td>
-                <td className="px-4 py-3 font-mono text-slate-400">
-                  {m.aliases.length ? m.aliases.join(", ") : "—"}
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex flex-wrap gap-1.5">
-                    {m.assertions.map((a) => (
-                      <button
-                        key={a.assertion_id}
-                        onClick={() => onJumpToDocument(a.source.document_id)}
-                        className="rounded border border-slate-700 bg-slate-950 px-2 py-0.5 font-mono text-[11px] text-slate-300 hover:border-sky-500 hover:text-sky-300"
+          <tbody className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
+            {members.map((m) => {
+              const s = summarizeMember(m);
+              const memberIssues = issues.filter((i) => i.member_id === m.member_id);
+              const critCount = memberIssues.filter((i) => i.severity === "critical").length;
+              const isEditing = editingId === m.member_id;
+
+              return (
+                <tr
+                  key={m.member_id}
+                  className="transition hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <td className="px-4 py-3">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="font-mono font-bold"
+                        style={{ color: "var(--accent)" }}
                       >
-                        {a.source.filename}
-                        {a.source.extraction_mode === "ocr"
-                          ? ` (OCR ${Math.round(a.source.confidence * 100)}%)`
-                          : ""}
+                        {m.member_id}
+                      </span>
+                      <span
+                        className="rounded px-1.5 py-0.5 font-mono text-[10px] capitalize"
+                        style={{
+                          backgroundColor: "var(--bg-inset)",
+                          border: "1px solid var(--border-subtle)",
+                          color: "var(--ink-secondary)",
+                        }}
+                      >
+                        {m.member_type}
+                      </span>
+                    </div>
+                    {m.aliases.length > 0 && (
+                      <div
+                        className="mt-0.5 font-mono text-[10px]"
+                        style={{ color: "var(--ink-muted)" }}
+                      >
+                        Aliases: {m.aliases.join(", ")}
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 font-mono" style={{ color: "var(--ink-secondary)" }}>
+                    {m.storey ?? "—"} {m.grid_ref ? `@ ${m.grid_ref}` : ""}
+                  </td>
+                  <td className="px-4 py-3 font-mono tabular-nums" style={{ color: "var(--ink-primary)" }}>
+                    {isEditing ? (
+                      <div className="flex items-center gap-1">
+                        <input
+                          value={ovWidth}
+                          onChange={(e) => setOvWidth(e.target.value)}
+                          placeholder="b"
+                          className="datum-input w-14 rounded px-1.5 py-1 text-xs"
+                        />
+                        <span>×</span>
+                        <input
+                          value={ovDepth}
+                          onChange={(e) => setOvDepth(e.target.value)}
+                          placeholder="h"
+                          className="datum-input w-14 rounded px-1.5 py-1 text-xs"
+                        />
+                      </div>
+                    ) : (
+                      s.sectionText
+                    )}
+                  </td>
+                  <td className="px-4 py-3 font-mono tabular-nums" style={{ color: "var(--ink-secondary)" }}>
+                    <div>{s.rebarText}</div>
+                    {s.asProv != null && (
+                      <div className="text-[10px]" style={{ color: "var(--ink-muted)" }}>
+                        As={s.asProv} mm²
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-4 py-3 font-mono tabular-nums" style={{ color: "var(--ink-secondary)" }}>
+                    {isEditing ? (
+                      <input
+                        value={ovCover}
+                        onChange={(e) => setOvCover(e.target.value)}
+                        placeholder="Cover mm"
+                        className="datum-input w-20 rounded px-1.5 py-1 text-xs"
+                      />
+                    ) : (
+                      <>
+                        {s.grade}
+                        {s.cover != null ? ` · c=${s.cover}mm` : ""}
+                      </>
+                    )}
+                  </td>
+                  <td className="px-4 py-3">
+                    {critCount > 0 ? (
+                      <span className="datum-sev-critical rounded px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums">
+                        {critCount} CRIT · {memberIssues.length} total
+                      </span>
+                    ) : memberIssues.length > 0 ? (
+                      <span className="datum-sev-warning rounded px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums">
+                        {memberIssues.length} WARN
+                      </span>
+                    ) : (
+                      <span className="datum-sev-pass rounded px-2 py-0.5 font-mono text-[10px] font-semibold">
+                        PASS
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex flex-wrap gap-1.5">
+                      {m.assertions.map((a) => (
+                        <button
+                          key={a.assertion_id}
+                          type="button"
+                          onClick={() => onJumpToDocument(a.source.document_id, a.source.page)}
+                          className="datum-btn-secondary rounded px-2 py-0.5 font-mono text-[10px]"
+                        >
+                          {a.source.filename}
+                          {a.source.extraction_mode === "ocr"
+                            ? ` (OCR ${Math.round(a.source.confidence * 100)}%)`
+                            : ""}
+                        </button>
+                      ))}
+                    </div>
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    {isEditing ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => saveEdit(m.member_id)}
+                          className="datum-btn-primary rounded p-1.5"
+                          title="Save field override"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingId(null)}
+                          className="datum-btn-secondary rounded p-1.5"
+                          title="Cancel"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => startEdit(m)}
+                        className="datum-btn-secondary inline-flex items-center gap-1 rounded px-2 py-1 text-[11px]"
+                        title="Override extracted fields"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        Edit
                       </button>
-                    ))}
-                  </div>
-                </td>
-              </tr>
-            ))}
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
