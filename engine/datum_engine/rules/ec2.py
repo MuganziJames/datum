@@ -270,6 +270,65 @@ def run_ec2_rules(graph: BuildingGraph) -> list[AuditIssue]:
                     )
 
         # ---------------- COLUMNS ----------------
+        if member.member_type == MemberType.COLUMN:
+            bar_count = sum(bg.bar_count or 0 for bg in r.vertical_bars)
+            min_bars = 6 if g.diameter_mm else 4
+            if r.vertical_bars and bar_count < min_bars:
+                issues.append(
+                    AuditIssue(
+                        issue_id=str(uuid.uuid4()),
+                        fingerprint=make_fingerprint(member.member_id, "EC2-COL-MIN-BARS", "bar_count"),
+                        member_id=member.member_id,
+                        storey=member.storey,
+                        category=IssueCategory.CODE_VIOLATION,
+                        severity=IssueSeverity.CRITICAL,
+                        rule_id="EC2-COL-MIN-BARS",
+                        title=f"{member.member_id}: Only {bar_count} vertical bars (min {min_bars} required)",
+                        explanation=f"Column requires at least {min_bars} longitudinal bars per EN 1992-1-1 §9.5.2(1).",
+                        evidence=_ev("Vertical Bar Count", "reinforcement.vertical_bars", bar_count, "bars"),
+                        calculation_trace=CalculationTrace(
+                            rule_id="EC2-COL-MIN-BARS",
+                            code=DesignCode.EC2,
+                            clause="EN 1992-1-1 §9.5.2(1)",
+                            formula=f"n_bars >= {min_bars}",
+                            inputs={"n_bars": bar_count},
+                            actual_value=bar_count,
+                            threshold_value=min_bars,
+                            unit="bars",
+                            passed=False,
+                        ),
+                    )
+                )
+
+            if r.vertical_bars:
+                min_col_dia = min(bg.diameter_mm for bg in r.vertical_bars)
+                if min_col_dia < 12.0:
+                    issues.append(
+                        AuditIssue(
+                            issue_id=str(uuid.uuid4()),
+                            fingerprint=make_fingerprint(member.member_id, "EC2-COL-MIN-DIA", "bar_diameter"),
+                            member_id=member.member_id,
+                            storey=member.storey,
+                            category=IssueCategory.CODE_VIOLATION,
+                            severity=IssueSeverity.CRITICAL,
+                            rule_id="EC2-COL-MIN-DIA",
+                            title=f"{member.member_id}: Column main bar diameter ({min_col_dia} mm) < 12 mm minimum",
+                            explanation="Column longitudinal bars must be at least 12 mm diameter per EN 1992-1-1 §9.5.2(1).",
+                            evidence=_ev("Column Bar Diameter", "reinforcement.vertical_bars", min_col_dia, "mm"),
+                            calculation_trace=CalculationTrace(
+                                rule_id="EC2-COL-MIN-DIA",
+                                code=DesignCode.EC2,
+                                clause="EN 1992-1-1 §9.5.2(1)",
+                                formula="phi_min >= 12 mm",
+                                inputs={"phi_provided": min_col_dia},
+                                actual_value=min_col_dia,
+                                threshold_value=12.0,
+                                unit="mm",
+                                passed=False,
+                            ),
+                        )
+                    )
+
         if member.member_type == MemberType.COLUMN and g.gross_area_mm2:
             ac = g.gross_area_mm2
             as_vert = r.as_provided_vertical_mm2
@@ -325,35 +384,6 @@ def run_ec2_rules(graph: BuildingGraph) -> list[AuditIssue]:
                             actual_value=as_vert,
                             threshold_value=as_max_col,
                             unit="mm²",
-                            passed=False,
-                        ),
-                    )
-                )
-
-            bar_count = sum(bg.bar_count or 0 for bg in r.vertical_bars)
-            min_bars = 6 if g.diameter_mm else 4
-            if r.vertical_bars and bar_count < min_bars:
-                issues.append(
-                    AuditIssue(
-                        issue_id=str(uuid.uuid4()),
-                        fingerprint=make_fingerprint(member.member_id, "EC2-COL-MIN-BARS", "bar_count"),
-                        member_id=member.member_id,
-                        storey=member.storey,
-                        category=IssueCategory.CODE_VIOLATION,
-                        severity=IssueSeverity.CRITICAL,
-                        rule_id="EC2-COL-MIN-BARS",
-                        title=f"{member.member_id}: Only {bar_count} vertical bars (min {min_bars} required)",
-                        explanation=f"Column requires at least {min_bars} longitudinal bars per EN 1992-1-1 §9.5.2(1).",
-                        evidence=_ev("Vertical Bar Count", "reinforcement.vertical_bars", bar_count, "bars"),
-                        calculation_trace=CalculationTrace(
-                            rule_id="EC2-COL-MIN-BARS",
-                            code=DesignCode.EC2,
-                            clause="EN 1992-1-1 §9.5.2(1)",
-                            formula=f"n_bars >= {min_bars}",
-                            inputs={"n_bars": bar_count},
-                            actual_value=bar_count,
-                            threshold_value=min_bars,
-                            unit="bars",
                             passed=False,
                         ),
                     )

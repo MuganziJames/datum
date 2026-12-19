@@ -17,7 +17,14 @@ export const SplitEvidenceView: React.FC<Props> = ({
   onSelectIssue,
 }) => {
   const leftEv = selectedIssue?.evidence[0];
-  const rightEv = selectedIssue?.evidence[1];
+  const rightEv =
+    selectedIssue?.evidence.find(
+      (e) =>
+        e.source.document_id !== leftEv?.source.document_id &&
+        String(e.value) !== String(leftEv?.value)
+    ) ??
+    selectedIssue?.evidence.find((e) => e.source.document_id !== leftEv?.source.document_id) ??
+    selectedIssue?.evidence[1];
 
   const [leftDocId, setLeftDocId] = useState<string>(
     leftEv?.source.document_id ?? graph.documents[0]?.document_id ?? ""

@@ -1,11 +1,16 @@
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
+  AlertTriangle,
   ArrowRight,
   Check,
+  CheckCircle2,
   Copy,
+  FileWarning,
   FolderOpen,
   PlayCircle,
+  Ruler,
+  ShieldCheck,
   Terminal,
 } from "lucide-react";
 import {
@@ -14,39 +19,8 @@ import {
   type DocumentRole,
   type ProjectSummary,
 } from "../api/client";
-import { DatumLogo, EngineModeBadge, ThemeToggleButton } from "../components/DatumMark";
+import { DatumLogo, ThemeToggleButton } from "../components/DatumMark";
 import { PackageDropzone } from "../components/upload/PackageDropzone";
-
-const DEMO_FINDING_PREVIEWS = [
-  {
-    sev: "critical" as const,
-    member: "B12",
-    rule: "DIFF-GEOM-WIDTH",
-    title: "Beam width conflict across GA & Calc Pack",
-    detail: "GA Plan: 250 mm  vs  Calc Pack: 300 mm",
-  },
-  {
-    sev: "critical" as const,
-    member: "C4",
-    rule: "EC2-COVER-EXPOSURE",
-    title: "Nominal cover below XC3 durability limit",
-    detail: "Extracted: 20 mm  <  EN 1992 Table 4.4N: 35 mm",
-  },
-  {
-    sev: "critical" as const,
-    member: "B14",
-    rule: "SANITY-BEAM-WIDTH",
-    title: "Rev B regression: 10× width typo flagged",
-    detail: "GA-L2-RevB.pdf reads 2500×450 mm (limit 1500 mm)",
-  },
-  {
-    sev: "warning" as const,
-    member: "C1→C4",
-    rule: "LOADPATH-COL-SHRINK",
-    title: "Lower-storey column smaller than column above",
-    detail: "L1 C1 (300×300) < L2 C4 (350×350) without crank note",
-  },
-];
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
@@ -77,7 +51,7 @@ export const LandingPage: React.FC = () => {
       const res = await datumApi.createDemoProject();
       navigate(`/projects/${res.project_id}?rev=${res.latest_revision_id}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to launch demo audit");
+      setError(err instanceof Error ? err.message : "Failed to launch sample project");
     } finally {
       setBusy(false);
     }
@@ -99,7 +73,7 @@ export const LandingPage: React.FC = () => {
         const job = await datumApi.getJob(rev.job_id);
         if (job.status === "completed") break;
         if (job.status === "failed") throw new Error(job.message);
-        await new Promise((r) => setTimeout(r, 400));
+        await new Promise((r) => setTimeout(r, 350));
       }
       navigate(`/projects/${proj.id}?rev=${rev.revision_id}`);
     } catch (err) {
@@ -119,7 +93,7 @@ export const LandingPage: React.FC = () => {
 
   return (
     <div className="min-h-screen" style={{ backgroundColor: "var(--bg-canvas)" }}>
-      {/* Precision Masthead */}
+      {/* Simple, Clean Header */}
       <header
         className="sticky top-0 z-20 backdrop-blur-md"
         style={{
@@ -127,16 +101,9 @@ export const LandingPage: React.FC = () => {
           borderBottom: "1px solid var(--border-subtle)",
         }}
       >
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3.5 sm:px-8">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-3 sm:px-8">
           <DatumLogo />
           <div className="flex items-center gap-2.5">
-            <span
-              className="hidden md:inline font-mono text-[11px] tracking-wide"
-              style={{ color: "var(--ink-muted)" }}
-            >
-              EN 1992 · BS 8110 · ACI 318
-            </span>
-            <EngineModeBadge />
             <ThemeToggleButton />
             <button
               id="header-demo-btn"
@@ -146,273 +113,299 @@ export const LandingPage: React.FC = () => {
               className="datum-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs disabled:opacity-50"
             >
               <PlayCircle className="h-3.5 w-3.5" />
-              <span>{busy ? "Loading..." : "1-Click Demo Audit"}</span>
+              <span>{busy ? "Opening..." : "Try Sample Project"}</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
-        {/* Editorial Hero + Live Structural Inspection Sheet */}
-        <section className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-start">
-          <div className="lg:col-span-7">
-            <p
-              className="font-mono text-xs font-semibold uppercase tracking-[0.14em]"
-              style={{ color: "var(--accent)" }}
-            >
-              Deterministic Structural Verification
-            </p>
-            <h1
-              className="mt-3 text-3xl font-bold leading-[1.12] tracking-[-0.03em] sm:text-[42px]"
-              style={{ color: "var(--ink-primary)" }}
-            >
-              Structural CI/CD linter for drawings, calcs, schedules &amp; BIM.
-            </h1>
-            <p
-              className="mt-4 max-w-xl text-[15px] leading-relaxed"
-              style={{ color: "var(--ink-secondary)" }}
-            >
-              Datum parses GA plans, Prokon/ETABS calculation packs, bar bending schedules, DXF
-              layers, and IFC models into one canonical{" "}
-              <strong style={{ color: "var(--ink-primary)" }}>Building Graph</strong>. Catch
-              cross-document contradictions and verify Eurocode 2, BS 8110, and ACI 318
-              deterministically — free for every engineer, with zero paywalls or login walls.
-            </p>
-
-            {/* Architectural Spec Ledger */}
-            <div
-              className="mt-8 grid grid-cols-1 gap-5 pt-6 sm:grid-cols-3"
-              style={{ borderTop: "1px solid var(--border-subtle)" }}
-            >
-              <div>
-                <div
-                  className="font-mono text-[11px] font-semibold uppercase tracking-wider"
-                  style={{ color: "var(--ink-primary)" }}
-                >
-                  01 · Cross-Doc Diff
-                </div>
-                <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--ink-muted)" }}>
-                  Flags geometry, rebar area, cover, grade, orphan member, and vertical load-path
-                  conflicts.
-                </p>
-              </div>
-              <div>
-                <div
-                  className="font-mono text-[11px] font-semibold uppercase tracking-wider"
-                  style={{ color: "var(--ink-primary)" }}
-                >
-                  02 · Clause Traces
-                </div>
-                <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--ink-muted)" }}>
-                  Every rule failure surfaces inputs, evaluated math, pass/fail limits, and code
-                  clause citations.
-                </p>
-              </div>
-              <div>
-                <div
-                  className="font-mono text-[11px] font-semibold uppercase tracking-wider"
-                  style={{ color: "var(--ink-primary)" }}
-                >
-                  03 · Offline CI Gate
-                </div>
-                <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--ink-muted)" }}>
-                  Identical Python engine in terminal and GitHub Actions with PDF, CSV, JSON, and
-                  SARIF exports.
-                </p>
-              </div>
-            </div>
-
-            {/* CLI Command Strip */}
-            <div
-              className="mt-7 flex items-center justify-between gap-3 rounded-lg px-4 py-3 font-mono text-xs"
-              style={{
-                backgroundColor: "var(--bg-code)",
-                color: "#d8e1ee",
-              }}
-            >
-              <div className="flex min-w-0 items-center gap-2.5 overflow-x-auto">
-                <Terminal className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-                <code className="whitespace-nowrap">
-                  datum check ./drawings ./calcs --code ec2 --fail-on critical
-                </code>
-              </div>
-              <button
-                type="button"
-                onClick={handleCopyCli}
-                className="inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[11px] text-slate-300 transition hover:bg-white/10 hover:text-white"
-              >
-                {copiedCli ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copiedCli ? "Copied" : "Copy"}</span>
-              </button>
-            </div>
+      <main className="mx-auto max-w-6xl px-5 py-8 sm:px-8 sm:py-12">
+        {error && (
+          <div className="datum-sev-critical mb-6 rounded-xl px-4 py-3 text-xs font-medium">
+            {error}
           </div>
+        )}
 
-          {/* Right Column: Live Demo Pack Inspection Sheet */}
-          <div className="lg:col-span-5">
-            <div className="datum-elevated overflow-hidden rounded-xl">
+        {/* Above-the-Fold Split: Left = Direct Problem & Real Example | Right = Instant File Checker */}
+        <section className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start">
+          {/* Left: Crystal-Clear Explanation of What Datum Solves */}
+          <div className="space-y-6 lg:col-span-6">
+            <div>
+              <h1
+                className="text-3xl font-bold leading-[1.14] tracking-[-0.025em] sm:text-[38px]"
+                style={{ color: "var(--ink-primary)" }}
+              >
+                Catch drawing, calculation, and rebar schedule mistakes before concrete is poured.
+              </h1>
+              <p
+                className="mt-3.5 text-[15px] leading-relaxed"
+                style={{ color: "var(--ink-secondary)" }}
+              >
+                Most costly structural errors happen when the <strong>GA drawing</strong>,{" "}
+                <strong>design calculations</strong>, and <strong>bar bending schedule</strong>{" "}
+                don&apos;t match. Drop your files together — Datum cross-checks every member and
+                verifies <strong>Eurocode 2</strong>, <strong>BS 8110</strong>, and{" "}
+                <strong>ACI 318</strong> in seconds.
+              </p>
+            </div>
+
+            {/* Visual Real-World Conflict Proof Card */}
+            <div className="datum-surface overflow-hidden rounded-2xl">
               <div
-                className="flex items-center justify-between px-5 py-3.5"
+                className="flex items-center justify-between px-4 py-2.5"
                 style={{
                   backgroundColor: "var(--bg-inset)",
                   borderBottom: "1px solid var(--border-subtle)",
                 }}
               >
-                <div>
-                  <div
-                    className="font-mono text-[11px] font-semibold uppercase tracking-wider"
-                    style={{ color: "var(--accent)" }}
-                  >
-                    Bundled Demo Pack
-                  </div>
-                  <div
-                    className="text-sm font-semibold"
-                    style={{ color: "var(--ink-primary)" }}
-                  >
-                    Mid-Rise RC Frame (Rev A → Rev B)
-                  </div>
-                </div>
-                <span className="datum-sev-pass rounded-md px-2 py-0.5 font-mono text-[10px] font-semibold">
-                  EN 1992-1-1
+                <span
+                  className="text-xs font-semibold"
+                  style={{ color: "var(--ink-primary)" }}
+                >
+                  Example: How a costly Beam B12 mistake slips through manual review
+                </span>
+                <span className="datum-sev-critical rounded px-2 py-0.5 font-mono text-[10px] font-bold">
+                  CAUGHT IN 1.2s
                 </span>
               </div>
 
-              <div className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
-                {DEMO_FINDING_PREVIEWS.map((item) => (
-                  <button
-                    key={item.rule}
-                    type="button"
-                    onClick={handleDemo}
-                    disabled={busy}
-                    className="flex w-full items-start gap-3 px-5 py-3 text-left transition hover:bg-black/[0.02] dark:hover:bg-white/[0.03]"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  >
-                    <span
-                      className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
-                        item.sev === "critical" ? "datum-sev-critical" : "datum-sev-warning"
-                      }`}
-                    >
-                      {item.member}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div
-                        className="truncate text-xs font-semibold"
-                        style={{ color: "var(--ink-primary)" }}
-                      >
-                        {item.title}
-                      </div>
-                      <div
-                        className="mt-0.5 truncate font-mono text-[11px] tabular-nums"
-                        style={{ color: "var(--ink-muted)" }}
-                      >
-                        {item.detail}
-                      </div>
+              <div className="divide-y p-3.5 text-xs" style={{ borderColor: "var(--border-subtle)" }}>
+                <div className="flex items-center justify-between gap-2 pb-2.5">
+                  <div>
+                    <div className="font-semibold" style={{ color: "var(--ink-primary)" }}>
+                      1. Structural Drawing <span className="font-mono font-normal opacity-75">(GA-L2.pdf)</span>
                     </div>
-                  </button>
-                ))}
+                    <div style={{ color: "var(--ink-muted)" }}>What the site team builds from</div>
+                  </div>
+                  <span
+                    className="rounded-md px-2.5 py-1 font-mono font-semibold"
+                    style={{
+                      backgroundColor: "var(--bg-inset)",
+                      border: "1px solid var(--border-subtle)",
+                      color: "var(--ink-primary)",
+                    }}
+                  >
+                    250×500 · 3T16
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 py-2.5">
+                  <div>
+                    <div className="font-semibold" style={{ color: "var(--ink-primary)" }}>
+                      2. Engineer&apos;s Calc Sheet <span className="font-mono font-normal opacity-75">(Calcs.pdf)</span>
+                    </div>
+                    <div style={{ color: "var(--critical)" }}>
+                      Width mismatch (300 vs 250 mm) &amp; needs 680 mm² steel
+                    </div>
+                  </div>
+                  <span className="datum-sev-critical rounded-md px-2.5 py-1 font-mono font-semibold">
+                    300×500 · 680 mm²
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2.5">
+                  <div>
+                    <div className="font-semibold" style={{ color: "var(--ink-primary)" }}>
+                      3. Rebar Schedule <span className="font-mono font-normal opacity-75">(BBS.xlsx)</span>
+                    </div>
+                    <div style={{ color: "var(--critical)" }}>
+                      Only 2T16 (402 mm²) ordered — 41% less steel than required!
+                    </div>
+                  </div>
+                  <span className="datum-sev-critical rounded-md px-2.5 py-1 font-mono font-semibold">
+                    2T16 (402 mm²)
+                  </span>
+                </div>
               </div>
 
-              <div
-                className="p-5"
+              <button
+                id="launch-demo-btn"
+                type="button"
+                onClick={handleDemo}
+                disabled={busy}
+                className="flex w-full items-center justify-between px-4 py-2.5 text-xs font-semibold transition hover:opacity-90"
                 style={{
-                  backgroundColor: "var(--bg-inset)",
-                  borderTop: "1px solid var(--border-subtle)",
+                  backgroundColor: "var(--accent-soft)",
+                  borderTop: "1px solid var(--accent-border)",
+                  color: "var(--accent)",
                 }}
               >
-                <button
-                  id="launch-demo-btn"
-                  type="button"
-                  onClick={handleDemo}
-                  disabled={busy}
-                  className="datum-btn-primary inline-flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm disabled:opacity-50"
-                >
-                  <PlayCircle className="h-4 w-4" />
-                  <span>
-                    {busy ? "Preparing Demo Workspace..." : "Launch Demo Audit (Rev A + Rev B)"}
-                  </span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-                <p
-                  className="mt-2.5 text-center font-mono text-[11px]"
-                  style={{ color: "var(--ink-muted)" }}
-                >
-                  Includes GA PDFs, Prokon Calcs, BBS Excel &amp; Revision Diff
+                <span>See this exact sample project pinned live on the drawings</span>
+                <span className="inline-flex items-center gap-1">
+                  Open Sample Audit <ArrowRight className="h-3.5 w-3.5" />
+                </span>
+              </button>
+            </div>
+
+            {/* 3 Plain-English Check Pillars */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="datum-surface rounded-xl p-3.5">
+                <FileWarning className="h-4 w-4" style={{ color: "var(--critical)" }} />
+                <div className="mt-2 text-xs font-bold" style={{ color: "var(--ink-primary)" }}>
+                  File-to-File Mismatches
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed" style={{ color: "var(--ink-muted)" }}>
+                  Spots conflicting sizes, bar counts, concrete grades, and members missing from drawings.
+                </p>
+              </div>
+
+              <div className="datum-surface rounded-xl p-3.5">
+                <ShieldCheck className="h-4 w-4" style={{ color: "var(--accent)" }} />
+                <div className="mt-2 text-xs font-bold" style={{ color: "var(--ink-primary)" }}>
+                  Exact Code Equations
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed" style={{ color: "var(--ink-muted)" }}>
+                  Checks min/max steel, link spacing, deflection L/d, and cover with full clause math.
+                </p>
+              </div>
+
+              <div className="datum-surface rounded-xl p-3.5">
+                <Ruler className="h-4 w-4" style={{ color: "var(--warning)" }} />
+                <div className="mt-2 text-xs font-bold" style={{ color: "var(--ink-primary)" }}>
+                  Schedule &amp; Typo Guards
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed" style={{ color: "var(--ink-muted)" }}>
+                  Catches unscheduled stirrups in BBS files, 2500 mm vs 250 mm typos, and load-path steps.
                 </p>
               </div>
             </div>
           </div>
-        </section>
 
-        {error && (
-          <div className="datum-sev-critical mt-8 rounded-lg px-4 py-3 text-xs font-medium">
-            {error}
+          {/* Right: Zero-Friction File Uploader Above the Fold */}
+          <div className="lg:col-span-6">
+            <PackageDropzone onSubmit={handleUpload} onTryDemo={handleDemo} busy={busy} />
           </div>
-        )}
-
-        {/* Package Upload Form */}
-        <section className="mt-10">
-          <PackageDropzone onSubmit={handleUpload} busy={busy} />
         </section>
 
-        {/* Saved / Recent Projects */}
+        {/* Recent Audited Projects (with live issue counts!) */}
         {projects.length > 0 && (
-          <section className="mt-10">
+          <section className="mt-12">
             <div className="mb-3 flex items-center justify-between">
               <h2
-                className="font-mono text-xs font-semibold uppercase tracking-wider"
-                style={{ color: "var(--ink-muted)" }}
+                className="text-sm font-bold tracking-tight"
+                style={{ color: "var(--ink-primary)" }}
               >
-                Recent Audited Projects
+                Your Recent Structural Checks
               </h2>
-              <span className="font-mono text-[11px]" style={{ color: "var(--ink-muted)" }}>
-                {projects.length} available
+              <span className="text-xs" style={{ color: "var(--ink-muted)" }}>
+                Click any project to continue reviewing
               </span>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {projects.map((p) => {
                 const latest = p.revisions[p.revisions.length - 1];
+                const counts = latest?.counts;
                 return (
                   <Link
                     key={p.id}
                     to={latest ? `/projects/${p.id}?rev=${latest.id}` : `/projects/${p.id}`}
-                    className="datum-surface group flex items-center justify-between gap-3 rounded-xl px-4 py-3.5 transition hover:border-[var(--accent)]"
+                    className="datum-surface group flex flex-col justify-between gap-3 rounded-xl p-4 transition hover:border-[var(--accent)]"
                   >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
-                        style={{
-                          backgroundColor: "var(--bg-inset)",
-                          border: "1px solid var(--border-subtle)",
-                          color: "var(--accent)",
-                        }}
-                      >
-                        <FolderOpen className="h-4 w-4" />
-                      </div>
-                      <div className="min-w-0">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2.5">
                         <div
-                          className="truncate text-sm font-semibold"
-                          style={{ color: "var(--ink-primary)" }}
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
+                          style={{
+                            backgroundColor: "var(--bg-inset)",
+                            border: "1px solid var(--border-subtle)",
+                            color: "var(--accent)",
+                          }}
                         >
-                          {p.name}
+                          <FolderOpen className="h-4 w-4" />
                         </div>
-                        <div
-                          className="font-mono text-[11px]"
+                        <div className="min-w-0">
+                          <div
+                            className="truncate text-sm font-semibold"
+                            style={{ color: "var(--ink-primary)" }}
+                          >
+                            {p.name}
+                          </div>
+                          <div className="text-[11px]" style={{ color: "var(--ink-muted)" }}>
+                            {p.design_code.toUpperCase()} · {latest?.label ?? "Draft"} ·{" "}
+                            {latest?.documents.length ?? 0}{" "}
+                            {(latest?.documents.length ?? 0) === 1 ? "file" : "files"}
+                          </div>
+                        </div>
+                      </div>
+                      <ArrowRight
+                        className="mt-1 h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5"
+                        style={{ color: "var(--ink-muted)" }}
+                      />
+                    </div>
+
+                    {counts && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] font-semibold tabular-nums">
+                        {counts.critical > 0 && (
+                          <span className="datum-sev-critical inline-flex items-center gap-1 rounded px-2 py-0.5">
+                            <AlertTriangle className="h-3 w-3" />
+                            {counts.critical} Critical
+                          </span>
+                        )}
+                        {counts.warning > 0 && (
+                          <span className="datum-sev-warning rounded px-2 py-0.5">
+                            {counts.warning} Warnings
+                          </span>
+                        )}
+                        {counts.critical === 0 && counts.warning === 0 && (
+                          <span className="datum-sev-pass inline-flex items-center gap-1 rounded px-2 py-0.5">
+                            <CheckCircle2 className="h-3 w-3" />
+                            All Passed
+                          </span>
+                        )}
+                        <span
+                          className="ml-auto font-mono text-[10px] font-normal"
                           style={{ color: "var(--ink-muted)" }}
                         >
-                          {p.design_code.toUpperCase()} · {p.revisions.length}{" "}
-                          {p.revisions.length === 1 ? "revision" : "revisions"}
-                        </div>
+                          {counts.total_members} members
+                        </span>
                       </div>
-                    </div>
-                    <ArrowRight
-                      className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5"
-                      style={{ color: "var(--ink-muted)" }}
-                    />
+                    )}
                   </Link>
                 );
               })}
             </div>
           </section>
         )}
+
+        {/* Unobtrusive Footer Bar for Offline CLI & CI Teams */}
+        <footer
+          className="mt-12 flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-xs"
+          style={{
+            backgroundColor: "var(--bg-surface)",
+            border: "1px solid var(--border-subtle)",
+          }}
+        >
+          <div className="flex items-center gap-2" style={{ color: "var(--ink-secondary)" }}>
+            <Terminal className="h-4 w-4 shrink-0" style={{ color: "var(--accent)" }} />
+            <span>
+              <strong>Need offline terminal or GitHub Actions checks?</strong> Run the same engine locally:
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <code
+              className="rounded-md px-2.5 py-1 font-mono text-[11px]"
+              style={{
+                backgroundColor: "var(--bg-inset)",
+                border: "1px solid var(--border-subtle)",
+                color: "var(--ink-primary)",
+              }}
+            >
+              datum check ./drawings ./calcs --code ec2 --fail-on critical
+            </code>
+            <button
+              type="button"
+              onClick={handleCopyCli}
+              className="datum-btn-secondary inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px]"
+            >
+              {copiedCli ? (
+                <Check className="h-3 w-3" style={{ color: "var(--pass)" }} />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+              <span>{copiedCli ? "Copied" : "Copy"}</span>
+            </button>
+          </div>
+        </footer>
       </main>
     </div>
   );

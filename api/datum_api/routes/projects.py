@@ -25,6 +25,16 @@ class CreateProjectRequest(BaseModel):
     custom_rules_yaml: str = ""
 
 
+def _extract_revision_counts(report_json: str | None) -> dict[str, int] | None:
+    if not report_json:
+        return None
+    try:
+        parsed = json.loads(report_json)
+        return parsed.get("counts")
+    except Exception:
+        return None
+
+
 def _serialize_project(p: ProjectRow) -> dict[str, object]:
     return {
         "id": p.id,
@@ -39,6 +49,7 @@ def _serialize_project(p: ProjectRow) -> dict[str, object]:
                 "label": r.label,
                 "design_code": r.design_code,
                 "has_report": r.report_json is not None,
+                "counts": _extract_revision_counts(r.report_json),
                 "created_at": r.created_at.isoformat() if r.created_at else None,
                 "documents": [
                     {
@@ -177,6 +188,67 @@ async def upload_revision(
     return {
         "revision_id": rev_id,
         "label": label,
+        "documents": uploaded_docs,
+        "job_id": job_id,
+    }
+
+
+@router.post("/revisions/{revision_id}/documents")
+async def append_documents_to_revision(
+    revision_id: str,
+    background_tasks: BackgroundTasks,
+    doc_roles_json: str = Form("[]"),
+    files: list[UploadFile] = File(...),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, object]:
+    """Append additional drawings, calcs, or schedules into an existing revision and re-run cross-doc audit."""
+    rev = await db.get(RevisionRow, revision_id)
+    if not rev:
+        raise HTTPException(status_code=404, detail="Revision not found")
+
+    try:
+        roles_raw = json.loads(doc_roles_json)
+    except json.JSONDecodeError:
+        roles_raw = []
+
+    uploaded_docs = []
+    for idx, uf in enumerate(files):
+        fname = uf.filename or f"document_{idx + 1}.pdf"
+        role_str = roles_raw[idx] if idx < len(roles_raw) else DocumentRole.GA_DRAWING.value
+        try:
+            role = DocumentRole(role_str)
+        except ValueError:
+            role = DocumentRole.GA_DRAWING
+
+        doc_id = str(uuid.uuid4())
+        content = await uf.read()
+        dest, sha = save_upload_bytes(revision_id, doc_id, fname, content)
+        doc_row = DocumentRow(
+            id=doc_id,
+            revision_id=revision_id,
+            filename=fname,
+            file_ext=Path(fname).suffix.lower() or ".pdf",
+            doc_role=role.value,
+            storage_path=str(dest),
+            sha256=sha,
+        )
+        db.add(doc_row)
+        uploaded_docs.append({"id": doc_id, "filename": fname, "doc_role": role.value})
+
+    job_id = str(uuid.uuid4())
+    db.add(
+        AuditJobRow(
+            id=job_id,
+            revision_id=revision_id,
+            status="queued",
+            progress=5,
+            message="Re-auditing with newly added documents...",
+        )
+    )
+    await db.commit()
+    background_tasks.add_task(execute_revision_audit, revision_id, job_id)
+    return {
+        "revision_id": revision_id,
         "documents": uploaded_docs,
         "job_id": job_id,
     }

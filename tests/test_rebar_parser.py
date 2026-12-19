@@ -71,3 +71,43 @@ def test_geometry_and_material_parsing():
     assert m.fyk_mpa == 500.0
     assert m.exposure_class == "XC3"
     assert m.support_condition == "continuous"
+
+
+def test_bs8666_row_per_bar_mark_bbs_csv(tmp_path):
+    from datum_engine.graph import build_building_graph
+    from datum_engine.parsers import parse_document
+    from datum_engine.rules import run_full_audit
+    from datum_engine.schemas import DesignCode, DocumentRole
+
+    csv_file = tmp_path / "bbs_sample.csv"
+    csv_file.write_text(
+        "Bar_Mark,Member_ID,Location,Rebar_Callout,Grade,Dia_mm,Total_Bars,Cut_Length_mm,Shape_Code\n"
+        "01,B01,Bottom,4T16,B500B,16,4,6600,00\n"
+        "02,B01,Top,2T16,B500B,16,2,6600,00\n"
+        "03,B01,Links,T10-200,B500B,10,31,1380,51\n"
+        "04,B04,Bottom,2T10,B500B,10,2,6450,00\n"
+        "05,B07,Bottom,3T16,B500B,16,3,5750,00\n"
+        "06,B07,Links,T8-350,B500B,8,16,1260,51\n"
+        "07,C04,Vertical,4T16,B500B,16,4,3950,00\n",
+        encoding="utf-8",
+    )
+    parsed = parse_document(csv_file, document_id="d-bbs", doc_role=DocumentRole.SCHEDULE_BBS)
+    graph, _ = build_building_graph(
+        project_id="p1",
+        revision_id="r1",
+        revision_label="Rev A",
+        design_code=DesignCode.EC2,
+        parsed_docs=[parsed],
+    )
+    assert list(graph.members.keys()) == ["B1", "B4", "B7", "C4"]
+    b1 = graph.members["B1"].assertions[0]
+    assert len(b1.reinforcement.bottom_bars) == 1
+    assert len(b1.reinforcement.top_bars) == 1
+    assert b1.reinforcement.links is not None and b1.reinforcement.links.spacing_mm == 200.0
+    assert b1.material.fyk_mpa == 500.0
+
+    report = run_full_audit(graph, project_name="BBS Audit")
+    rule_ids = {i.rule_id for i in report.issues}
+    assert "SCHEDULE-BEAM-MIN-BAR-DIA" in rule_ids
+    assert "SCHEDULE-BEAM-LINK-SPACING" in rule_ids
+    assert "BBS-MISSING-LINKS" in rule_ids

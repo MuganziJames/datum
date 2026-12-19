@@ -75,8 +75,13 @@ def _check_numeric_consistency(
             )
         )
 
-    if len(evidence) < 2:
+    if len(evidence) < 2 or len({e.source.document_id for e in evidence}) < 2:
         return []
+
+    # Sort evidence so contrasting extreme values appear first for immediate side-by-side clarity
+    evidence.sort(key=lambda e: float(e.value))
+    if len(evidence) > 2:
+        evidence = [evidence[0], evidence[-1], *evidence[1:-1]]
 
     summary_vals = ", ".join(f"{e.value} {unit} ({e.source.filename})" for e in evidence[:3])
     return [

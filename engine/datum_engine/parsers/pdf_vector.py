@@ -110,6 +110,8 @@ class PdfVectorParser:
         # Also extract structured tables via pdfplumber for calc packs and schedules
         if doc_role in (DocumentRole.CALC_PACK, DocumentRole.SCHEDULE_BBS, DocumentRole.BOQ):
             try:
+                from datum_engine.extractors import extract_member_ids
+
                 with pdfplumber.open(str(file_path)) as pdf:
                     for page_idx, p in enumerate(pdf.pages):
                         page_num = page_idx + 1
@@ -118,6 +120,13 @@ class PdfVectorParser:
                             if not table or len(table) < 2:
                                 continue
                             headers = [str(c or "").strip() for c in table[0]]
+                            # Ignore decorative drawing grid boxes whose first row is already a member callout or long prose
+                            if (
+                                len([h for h in headers if h]) < 2
+                                or any(len(h) > 36 for h in headers)
+                                or bool(extract_member_ids(" ".join(headers)))
+                            ):
+                                continue
                             for row in table[1:]:
                                 cells = [str(c or "").strip() for c in row]
                                 row_text = " | ".join(

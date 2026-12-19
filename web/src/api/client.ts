@@ -157,6 +157,20 @@ export const datumApi = {
     );
   },
 
+  appendDocuments: (revisionId: string, files: File[], roles: DocumentRole[]) => {
+    const fd = new FormData();
+    fd.append("doc_roles_json", JSON.stringify(roles));
+    files.forEach((f) => fd.append("files", f));
+    return apiFetch<{ revision_id: string; job_id: string }>(
+      `/api/revisions/${revisionId}/documents`,
+      { method: "POST", body: fd },
+      () => localEngine.appendDocuments(revisionId, files, roles),
+      localEngine.isLocalId(revisionId)
+    );
+  },
+
+  getSampleFilesForUploader: () => localEngine.getSampleFilesForUploader(),
+
   getJob: (jobId: string) =>
     apiFetch<{ status: string; progress: number; message: string }>(
       `/api/audits/${jobId}`,

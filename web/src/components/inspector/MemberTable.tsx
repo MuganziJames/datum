@@ -68,7 +68,9 @@ export const MemberTable: React.FC<Props> = ({
   const [ovDepth, setOvDepth] = useState("");
   const [ovCover, setOvCover] = useState("");
 
-  const allMembers = Object.values(graph.members);
+  const allMembers = Object.values(graph.members).sort((a, b) =>
+    a.member_id.localeCompare(b.member_id, undefined, { numeric: true, sensitivity: "base" })
+  );
   const memberTypes = Array.from(new Set(allMembers.map((m) => m.member_type))).sort();
 
   const members = allMembers.filter((m) => {

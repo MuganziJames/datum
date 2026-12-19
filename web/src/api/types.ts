@@ -178,6 +178,7 @@ export interface ProjectSummary {
     label: string;
     design_code: DesignCode;
     has_report: boolean;
+    counts?: AuditReport["counts"] | null;
     documents: Array<{
       id: string;
       filename: string;

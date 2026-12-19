@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+import re
+
 from datum_engine.extractors import infer_member_type, normalize_member_id
 from datum_engine.schemas import CanonicalMember, MemberAssertion, MemberType
+
+
+def _natural_member_key(member_id: str) -> list[int | str]:
+    return [int(tok) if tok.isdigit() else tok for tok in re.split(r"(\d+)", member_id)]
 
 
 def resolve_members(
@@ -41,7 +47,7 @@ def resolve_members(
         if member.grid_ref is None and assertion.grid_ref is not None:
             member.grid_ref = assertion.grid_ref
 
-    return dict(sorted(members.items()))
+    return dict(sorted(members.items(), key=lambda kv: _natural_member_key(kv[0])))
 
 
 def merge_members(
